@@ -1,12 +1,14 @@
 package com.chessformer.original2d;
 
 import android.app.Activity;
+import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.Color;
-import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -47,6 +49,15 @@ public final class MainActivity extends Activity {
         settings.setLoadsImagesAutomatically(true);
         settings.setBlockNetworkLoads(true);
         settings.setDefaultTextEncodingName("UTF-8");
+
+        // The Scratch project stores its unlocked-level progress in a cloud variable.
+        // Expose a private, synchronous SharedPreferences store so the offline game
+        // can persist that variable even when WebView localStorage/cloud networking
+        // is unavailable. The bridge is registered before the game HTML is loaded.
+        gameView.addJavascriptInterface(
+            new ProgressStorageBridge(getApplicationContext()),
+            "AndroidProgressStore"
+        );
 
         setContentView(gameView);
         gameView.loadUrl("file:///android_asset/index.html");
@@ -97,5 +108,32 @@ public final class MainActivity extends Activity {
             gameView = null;
         }
         super.onDestroy();
+    }
+
+    private static final class ProgressStorageBridge {
+        private static final String PREFS_NAME = "chessformer_scratch_progress";
+        private static final String CLOUD_STATE_KEY = "scratch_cloud_variables_v1";
+        private static final int MAX_STATE_LENGTH = 65536;
+
+        private final SharedPreferences preferences;
+
+        ProgressStorageBridge(Context context) {
+            preferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        }
+
+        @JavascriptInterface
+        public String loadCloudVariables() {
+            return preferences.getString(CLOUD_STATE_KEY, null);
+        }
+
+        @JavascriptInterface
+        public boolean saveCloudVariables(String json) {
+            if (json == null || json.length() > MAX_STATE_LENGTH) {
+                return false;
+            }
+            // commit() is intentional: it completes the small progress write before
+            // Android can suspend or terminate the WebView process.
+            return preferences.edit().putString(CLOUD_STATE_KEY, json).commit();
+        }
     }
 }
