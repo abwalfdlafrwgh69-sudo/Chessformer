@@ -4,59 +4,156 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
+const JSZip = require("jszip");
 const Packager = require("@turbowarp/packager");
 
-const CLOUD_PROVIDER_ANCHOR = 'scaffolding.addCloudProvider(new Scaffolding.Cloud.WebSocketProvider(["wss://clouddata.turbowarp.org","wss://clouddata.turbowarp.xyz"], ""));';
+const PROGRESS_MARKER = "CHESSFORMER_NATIVE_PROGRESS_V2";
+const PROJECT_SCHEMA = {
+  enemySprite: "حریف",
+  unlockedLevelId: "K,+Ys3er/lN7z{czh?r?",
+  completedLevelsListId: "U:Mhi3?Fp=i-Nt7{=O/#",
+  completedCountId: "To2wa+)|db8,+G1UupsL",
+  completedLevelsLength: 48
+};
 
-const PERSISTENT_CLOUD_PROVIDER = `
-      // The original Scratch game stores level progress in its cloud variable
-      // "☁ نام". Its packaged WebSocket cloud connection is unavailable offline,
-      // so mirror that same variable into Android's private SharedPreferences.
-      if (window.AndroidProgressStore) {
-        class ChessformerLocalCloudProvider {
-          constructor() {
-            this.variables = Object.create(null);
+const PROGRESS_INJECTION = `
+      // ${PROGRESS_MARKER}
+      // Persist the original game's real progress fields, not its unrelated cloud username.
+      (() => {
+        try {
+          if (!window.AndroidProgressStore) {
+            throw new Error("Android progress bridge is unavailable.");
           }
 
-          enable() {
+          const runtime = scaffolding.vm && scaffolding.vm.runtime;
+          const enemy = runtime && runtime.getSpriteTargetByName(${JSON.stringify(PROJECT_SCHEMA.enemySprite)});
+          const stage = runtime && runtime.getTargetForStage();
+
+          const unlockedVariable = enemy && enemy.lookupVariableById(${JSON.stringify(PROJECT_SCHEMA.unlockedLevelId)});
+          const completedLevelsList = stage && stage.lookupVariableById(${JSON.stringify(PROJECT_SCHEMA.completedLevelsListId)});
+          const completedCountVariable = stage && stage.lookupVariableById(${JSON.stringify(PROJECT_SCHEMA.completedCountId)});
+
+          if (!unlockedVariable || !completedLevelsList || !completedCountVariable) {
+            throw new Error("The original Scratch progress variables or list could not be found.");
+          }
+
+          const isValidList = (value) =>
+            Array.isArray(value) &&
+            value.length === ${PROJECT_SCHEMA.completedLevelsLength} &&
+            value.every((item) => typeof item === "string" || typeof item === "number");
+
+          const rawSavedState = window.AndroidProgressStore.loadGameState();
+          if (rawSavedState) {
             try {
-              const saved = window.AndroidProgressStore.loadCloudVariables();
-              if (!saved) return;
-              const parsed = JSON.parse(saved);
-              if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
-              this.variables = parsed;
-              for (const [name, value] of Object.entries(parsed)) {
-                if (typeof name === "string") {
-                  this.manager.setVariable(this, name, value);
+              const saved = JSON.parse(rawSavedState);
+              if (saved && saved.version === 2) {
+                const unlocked = Number(saved.maxUnlockedLevel);
+                if (Number.isFinite(unlocked) && unlocked >= 1 && unlocked <= ${PROJECT_SCHEMA.completedLevelsLength}) {
+                  unlockedVariable.value = unlocked;
+                }
+                if (isValidList(saved.completedLevels)) {
+                  completedLevelsList.value = saved.completedLevels.slice();
+                }
+                const completedCount = Number(saved.completedCount);
+                if (Number.isFinite(completedCount) && completedCount >= 0 && completedCount <= ${PROJECT_SCHEMA.completedLevelsLength}) {
+                  completedCountVariable.value = completedCount;
+                }
+                console.log("[Chessformer] Saved level progress restored.");
+              }
+            } catch (restoreError) {
+              console.error("[Chessformer] Saved progress was unreadable; keeping the game's defaults.", restoreError);
+            }
+          }
+
+          const readProgress = () => ({
+            version: 2,
+            maxUnlockedLevel: Number(unlockedVariable.value),
+            completedLevels: isValidList(completedLevelsList.value)
+              ? completedLevelsList.value.slice()
+              : [],
+            completedCount: Number(completedCountVariable.value)
+          });
+
+          let lastSavedJson = "";
+          const saveProgressNow = () => {
+            try {
+              const state = readProgress();
+              if (
+                !Number.isFinite(state.maxUnlockedLevel) ||
+                state.maxUnlockedLevel < 1 ||
+                state.maxUnlockedLevel > ${PROJECT_SCHEMA.completedLevelsLength} ||
+                !isValidList(state.completedLevels) ||
+                !Number.isFinite(state.completedCount)
+              ) {
+                return;
+              }
+
+              const serialized = JSON.stringify(state);
+              if (serialized !== lastSavedJson) {
+                if (window.AndroidProgressStore.saveGameState(serialized) === true) {
+                  lastSavedJson = serialized;
+                } else {
+                  console.error("[Chessformer] Android did not confirm the progress save.");
                 }
               }
-              console.log("[Chessformer] Local progress restored.");
-            } catch (error) {
-              console.error("[Chessformer] Could not restore local progress:", error);
+            } catch (saveError) {
+              console.error("[Chessformer] Could not save level progress.", saveError);
             }
-          }
+          };
 
-          handleUpdateVariable(name, value) {
-            this.variables[name] = value;
-            try {
-              const saved = window.AndroidProgressStore.saveCloudVariables(JSON.stringify(this.variables));
-              if (saved !== true) {
-                console.error("[Chessformer] Local progress write failed.");
-              }
-            } catch (error) {
-              console.error("[Chessformer] Could not save local progress:", error);
-            }
-          }
+          // Save only when something changed. commit() on Android makes each save durable.
+          saveProgressNow();
+          window.__chessformerSaveProgress = saveProgressNow;
+          window.setInterval(saveProgressNow, 350);
+          window.addEventListener("pagehide", saveProgressNow);
+          window.addEventListener("beforeunload", saveProgressNow);
+          document.addEventListener("visibilitychange", () => {
+            if (document.visibilityState === "hidden") saveProgressNow();
+          });
+
+          console.log("[Chessformer] Native progress persistence is active.");
+        } catch (progressError) {
+          console.error("[Chessformer] Progress persistence could not start.", progressError);
         }
-
-        scaffolding.addCloudProvider(new ChessformerLocalCloudProvider());
-      } else {
-        // Keep browser/desktop exports persistent when the Android bridge is absent.
-        scaffolding.addCloudProvider(
-          new Scaffolding.Cloud.LocalStorageProvider("chessformer:cloudvariables:v1")
-        );
-      }
+      })();
 `;
+
+async function verifyOriginalProgressSchema(originalBytes) {
+  const zip = await JSZip.loadAsync(originalBytes);
+  const projectFile = zip.file("project.json");
+  if (!projectFile) {
+    throw new Error("Original SB3 archive does not contain project.json.");
+  }
+
+  const project = JSON.parse(await projectFile.async("string"));
+  const stage = project.targets.find((target) => target.isStage);
+  const enemy = project.targets.find((target) => target.name === PROJECT_SCHEMA.enemySprite);
+
+  if (!stage || !enemy) {
+    throw new Error("The original Stage or game sprite could not be found.");
+  }
+
+  const unlocked = enemy.variables && enemy.variables[PROJECT_SCHEMA.unlockedLevelId];
+  const completed = stage.lists && stage.lists[PROJECT_SCHEMA.completedLevelsListId];
+  const completedCount = stage.variables && stage.variables[PROJECT_SCHEMA.completedCountId];
+
+  if (!unlocked || unlocked[0] !== "لول دیدن شده") {
+    throw new Error("The original unlocked-level variable changed; refusing to build with stale persistence IDs.");
+  }
+  if (!completed || completed[0] !== "مرحله تکمیل شده" ||
+      !Array.isArray(completed[1]) ||
+      completed[1].length !== PROJECT_SCHEMA.completedLevelsLength) {
+    throw new Error("The original completed-level list changed; refusing to build with stale persistence IDs.");
+  }
+  if (!completedCount || completedCount[0] !== "سطح تکمیل شده") {
+    throw new Error("The original completed-level counter could not be verified.");
+  }
+
+  console.log("Verified original progress data:");
+  console.log(`- Unlocked level variable: ${unlocked[0]} (initial value ${unlocked[1]})`);
+  console.log(`- Completed-level list: ${completed[0]} (${completed[1].length} entries)`);
+  console.log(`- Completed-level counter: ${completedCount[0]}`);
+}
 
 async function main() {
   const repoRoot = path.resolve(__dirname, "..");
@@ -65,7 +162,7 @@ async function main() {
   const outputPath = path.join(assetsDir, "index.html");
 
   if (!fs.existsSync(sourcePath)) {
-    throw new Error("Original source Chessformer.sb3 was not found. The build must use the original SB3 file.");
+    throw new Error("Original source Chessformer.sb3 was not found.");
   }
 
   const originalBytes = fs.readFileSync(sourcePath);
@@ -76,11 +173,11 @@ async function main() {
   const sourceSha256 = crypto.createHash("sha256").update(originalBytes).digest("hex");
   console.log(`Original Chessformer.sb3: ${originalBytes.length} bytes`);
   console.log(`Source SHA-256: ${sourceSha256}`);
-  console.log("Loading original Scratch project; no stage, sprite, costume, script, or level data is rewritten...");
+  await verifyOriginalProgressSchema(originalBytes);
 
   const loadedProject = await Packager.loadProject(originalBytes, (type, a, b) => {
     if (type === "assets" && Number.isFinite(a) && Number.isFinite(b)) {
-      console.log(`Loading project assets: ${a}/${b}`);
+      console.log(`Loading original game assets: ${a}/${b}`);
     } else {
       console.log(`Packager: ${type} ${a ?? ""} ${b ?? ""}`);
     }
@@ -89,32 +186,38 @@ async function main() {
   const packager = new Packager.Packager();
   packager.project = loadedProject;
 
-  // Keep the packager's standard Scratch-compatible player defaults.
-  // Do not change project stage dimensions, graphics, scripts, or level data.
+  // Preserve the complete original 2D project: no sprites, assets, levels, lists,
+  // or gameplay blocks are replaced. Only the Android wrapper receives a save hook.
   const result = await packager.package();
-
   if (!result || result.type !== "text/html" || !result.data) {
     throw new Error(`Expected a standalone HTML export; received: ${result?.type ?? "no result"}`);
   }
 
   let html = Buffer.from(result.data).toString("utf8");
-  if (!html.includes(CLOUD_PROVIDER_ANCHOR)) {
-    throw new Error("Could not locate TurboWarp cloud provider setup; refusing to build without persistent progress storage.");
+  const loadAnchor = "await scaffolding.loadProject(projectData);";
+  const anchorCount = html.split(loadAnchor).length - 1;
+  if (anchorCount !== 1) {
+    throw new Error(`Expected one Scratch project load anchor, found ${anchorCount}; refusing unsafe injection.`);
   }
-  if (html.includes("ChessformerLocalCloudProvider")) {
-    throw new Error("Persistent progress provider appears to be injected already; refusing a duplicate injection.");
+  if (html.includes(PROGRESS_MARKER)) {
+    throw new Error("Progress persistence hook already exists; refusing to inject it twice.");
   }
-  html = html.replace(CLOUD_PROVIDER_ANCHOR, `${CLOUD_PROVIDER_ANCHOR}\n${PERSISTENT_CLOUD_PROVIDER}`);
+
+  html = html.replace(loadAnchor, `${loadAnchor}\n${PROGRESS_INJECTION}`);
+
+  if (!html.includes(PROGRESS_MARKER) ||
+      !html.includes("loadGameState") ||
+      !html.includes("saveGameState") ||
+      !html.includes("مرحله تکمیل شده") ||
+      !html.includes("لول دیدن شده")) {
+    throw new Error("Native save/restore hook verification failed.");
+  }
 
   fs.mkdirSync(assetsDir, { recursive: true });
   const htmlBytes = Buffer.from(html, "utf8");
   if (htmlBytes.length < 10000) {
     throw new Error("Generated player HTML is unexpectedly small; refusing to create an APK.");
   }
-  if (!html.includes("AndroidProgressStore") || !html.includes("Local progress restored")) {
-    throw new Error("Progress persistence provider verification failed.");
-  }
-
   fs.writeFileSync(outputPath, htmlBytes);
 
   const sourceShaAfter = crypto.createHash("sha256").update(fs.readFileSync(sourcePath)).digest("hex");
@@ -124,9 +227,8 @@ async function main() {
 
   console.log(`Standalone player created: ${outputPath}`);
   console.log(`HTML bytes: ${htmlBytes.length}`);
-  console.log(`Suggested output name: ${result.filename}`);
-  console.log("Native SharedPreferences cloud-variable persistence injected and verified.");
-  console.log("Original SB3 source remained byte-for-byte unchanged.");
+  console.log("Verified local persistence for unlocked level, completed-level list, and completed-level count.");
+  console.log("Original 2D Scratch project remained byte-for-byte unchanged.");
 }
 
 main().catch((error) => {
