@@ -31,12 +31,14 @@ jobs:
       - name: Install pinned Scratch packager
         run: npm install --no-audit --no-fund
 
-      - name: Package original SB3 as standalone HTML
+      - name: Package original SB3 with persistent progress
         run: npm run package:android
 
-      - name: Verify embedded game player
+      - name: Verify original game and persistent save provider
         run: |
           test -s android_2d/app/src/main/assets/index.html
+          grep -q 'ChessformerLocalCloudProvider' android_2d/app/src/main/assets/index.html
+          grep -q 'AndroidProgressStore' android_2d/app/src/main/assets/index.html
           echo "Standalone HTML size:"
           wc -c android_2d/app/src/main/assets/index.html
           echo "Original SB3 SHA-256:"
@@ -57,16 +59,19 @@ jobs:
         working-directory: android_2d
         run: gradle --no-daemon assembleDebug
 
-      - name: Verify APK output
+      - name: Verify APK output and embedded save code
         run: |
-          test -s android_2d/app/build/outputs/apk/debug/app-debug.apk
-          sha256sum android_2d/app/build/outputs/apk/debug/app-debug.apk
-          ls -lh android_2d/app/build/outputs/apk/debug/app-debug.apk
+          APK=android_2d/app/build/outputs/apk/debug/app-debug.apk
+          test -s "$APK"
+          unzip -p "$APK" assets/index.html | grep -q 'ChessformerLocalCloudProvider'
+          unzip -p "$APK" assets/index.html | grep -q 'AndroidProgressStore'
+          sha256sum "$APK"
+          ls -lh "$APK"
 
-      - name: Upload original 2D APK
+      - name: Upload original 2D APK with persistent progress
         uses: actions/upload-artifact@v4
         with:
-          name: Chessformer-Original-2D-APK
+          name: Chessformer-Original-2D-APK-Progress-Fix
           path: android_2d/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
