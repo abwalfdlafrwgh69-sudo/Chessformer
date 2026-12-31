@@ -18,7 +18,8 @@ const PROJECT_SCHEMA = {
 
 const PROGRESS_INJECTION = `
       // ${PROGRESS_MARKER}
-      // Persist the original game's real progress fields, not its unrelated cloud username.
+      // Original Scratch fields: sprite "حریف" / variable "لول دیدن شده"; Stage list "مرحله تکمیل شده" and counter "سطح تکمیل شده".
+      // Persist these actual progress fields, not the unrelated cloud username.
       (() => {
         try {
           if (!window.AndroidProgressStore) {
