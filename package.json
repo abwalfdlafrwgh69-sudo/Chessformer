@@ -2,11 +2,12 @@
   "name": "chessformer-original-scratch-packager",
   "version": "1.0.0",
   "private": true,
-  "description": "Packages the untouched original Chessformer Scratch SB3 as a standalone offline HTML player for Android.",
+  "description": "Packages the original Chessformer Scratch project for offline Android.",
   "scripts": {
     "package:android": "node scripts/package-scratch-to-html.cjs"
   },
   "devDependencies": {
-    "@turbowarp/packager": "3.14.0"
+    "@turbowarp/packager": "3.14.0",
+    "jszip": "3.10.1"
   }
 }
