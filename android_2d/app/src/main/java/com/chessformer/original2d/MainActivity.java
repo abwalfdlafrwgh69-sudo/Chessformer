@@ -50,10 +50,6 @@ public final class MainActivity extends Activity {
         settings.setBlockNetworkLoads(true);
         settings.setDefaultTextEncodingName("UTF-8");
 
-        // The Scratch project stores its unlocked-level progress in a cloud variable.
-        // Expose a private, synchronous SharedPreferences store so the offline game
-        // can persist that variable even when WebView localStorage/cloud networking
-        // is unavailable. The bridge is registered before the game HTML is loaded.
         gameView.addJavascriptInterface(
             new ProgressStorageBridge(getApplicationContext()),
             "AndroidProgressStore"
@@ -77,30 +73,35 @@ public final class MainActivity extends Activity {
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus) {
-            applyImmersiveMode();
+        if (hasFocus) applyImmersiveMode();
+    }
+
+    private void requestProgressSave() {
+        if (gameView != null && android.os.Build.VERSION.SDK_INT >= 19) {
+            gameView.evaluateJavascript(
+                "if (window.__chessformerSaveProgress) window.__chessformerSaveProgress();",
+                null
+            );
         }
     }
 
     @Override
     protected void onPause() {
-        if (gameView != null) {
-            gameView.onPause();
-        }
+        requestProgressSave();
+        if (gameView != null) gameView.onPause();
         super.onPause();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        if (gameView != null) {
-            gameView.onResume();
-        }
+        if (gameView != null) gameView.onResume();
         applyImmersiveMode();
     }
 
     @Override
     protected void onDestroy() {
+        requestProgressSave();
         if (gameView != null) {
             gameView.stopLoading();
             gameView.loadUrl("about:blank");
@@ -111,9 +112,9 @@ public final class MainActivity extends Activity {
     }
 
     private static final class ProgressStorageBridge {
-        private static final String PREFS_NAME = "chessformer_scratch_progress";
-        private static final String CLOUD_STATE_KEY = "scratch_cloud_variables_v1";
-        private static final int MAX_STATE_LENGTH = 65536;
+        private static final String PREFS_NAME = "chessformer_progress";
+        private static final String STATE_KEY = "scratch_game_progress_v2";
+        private static final int MAX_STATE_LENGTH = 131072;
 
         private final SharedPreferences preferences;
 
@@ -122,18 +123,16 @@ public final class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public String loadCloudVariables() {
-            return preferences.getString(CLOUD_STATE_KEY, null);
+        public String loadGameState() {
+            return preferences.getString(STATE_KEY, null);
         }
 
         @JavascriptInterface
-        public boolean saveCloudVariables(String json) {
-            if (json == null || json.length() > MAX_STATE_LENGTH) {
-                return false;
-            }
-            // commit() is intentional: it completes the small progress write before
-            // Android can suspend or terminate the WebView process.
-            return preferences.edit().putString(CLOUD_STATE_KEY, json).commit();
+        public boolean saveGameState(String json) {
+            if (json == null || json.length() > MAX_STATE_LENGTH) return false;
+            // A synchronous commit ensures progress is flushed before Android can
+            // suspend or terminate the WebView process.
+            return preferences.edit().putString(STATE_KEY, json).commit();
         }
     }
 }
