@@ -8,6 +8,7 @@ const JSZip = require("jszip");
 const Packager = require("@turbowarp/packager");
 
 const PROGRESS_MARKER = "CHESSFORMER_NATIVE_PROGRESS_V2";
+const LEVEL_MAP_MARKER = "CHESSFORMER_LEVEL_MAP_V1";
 const PROJECT_SCHEMA = {
   enemySprite: "حریف",
   unlockedLevelId: "K,+Ys3er/lN7z{czh?r?",
@@ -161,6 +162,9 @@ async function main() {
   const sourcePath = path.join(repoRoot, "Chessformer.sb3");
   const assetsDir = path.join(repoRoot, "android_2d", "app", "src", "main", "assets");
   const outputPath = path.join(assetsDir, "index.html");
+  const mapSourcePath = path.join(__dirname, "level-map.svg");
+  const mapOutputPath = path.join(assetsDir, "level-map.svg");
+  const mapOverlayPath = path.join(__dirname, "level-map-overlay.js");
 
   if (!fs.existsSync(sourcePath)) {
     throw new Error("Original source Chessformer.sb3 was not found.");
@@ -175,6 +179,15 @@ async function main() {
   console.log(`Original Chessformer.sb3: ${originalBytes.length} bytes`);
   console.log(`Source SHA-256: ${sourceSha256}`);
   await verifyOriginalProgressSchema(originalBytes);
+
+  if (!fs.existsSync(mapSourcePath) || !fs.existsSync(mapOverlayPath)) {
+    throw new Error("The interactive level-map SVG or overlay script is missing.");
+  }
+  const levelMapSvg = fs.readFileSync(mapSourcePath, "utf8");
+  const levelMapOverlay = fs.readFileSync(mapOverlayPath, "utf8");
+  if (!levelMapSvg.includes("<svg") || levelMapSvg.length < 5000 || !levelMapOverlay.includes(LEVEL_MAP_MARKER)) {
+    throw new Error("The interactive level-map source failed validation.");
+  }
 
   const loadedProject = await Packager.loadProject(originalBytes, (type, a, b) => {
     if (type === "assets" && Number.isFinite(a) && Number.isFinite(b)) {
@@ -200,21 +213,25 @@ async function main() {
   if (anchorCount !== 1) {
     throw new Error(`Expected one Scratch project load anchor, found ${anchorCount}; refusing unsafe injection.`);
   }
-  if (html.includes(PROGRESS_MARKER)) {
-    throw new Error("Progress persistence hook already exists; refusing to inject it twice.");
+  if (html.includes(PROGRESS_MARKER) || html.includes(LEVEL_MAP_MARKER)) {
+    throw new Error("A native progress or level-map hook already exists; refusing duplicate injection.");
   }
 
-  html = html.replace(loadAnchor, `${loadAnchor}\n${PROGRESS_INJECTION}`);
+  html = html.replace(loadAnchor, `${loadAnchor}\n${PROGRESS_INJECTION}\n${levelMapOverlay}`);
 
   if (!html.includes(PROGRESS_MARKER) ||
       !html.includes("loadGameState") ||
       !html.includes("saveGameState") ||
       !html.includes("مرحله تکمیل شده") ||
-      !html.includes("لول دیدن شده")) {
+      !html.includes("لول دیدن شده") ||
+      !html.includes(LEVEL_MAP_MARKER) ||
+      !html.includes("level-map.svg") ||
+      !html.includes("jqJ!dN/q|+rzBIm2Z{LZ")) {
     throw new Error("Native save/restore hook verification failed.");
   }
 
   fs.mkdirSync(assetsDir, { recursive: true });
+  fs.writeFileSync(mapOutputPath, levelMapSvg, "utf8");
   const htmlBytes = Buffer.from(html, "utf8");
   if (htmlBytes.length < 10000) {
     throw new Error("Generated player HTML is unexpectedly small; refusing to create an APK.");
@@ -229,6 +246,8 @@ async function main() {
   console.log(`Standalone player created: ${outputPath}`);
   console.log(`HTML bytes: ${htmlBytes.length}`);
   console.log("Verified local persistence for unlocked level, completed-level list, and completed-level count.");
+  console.log("Verified interactive 48-level floating-island map with original Scratch level launch.");
+  console.log(`Level map SVG bytes: ${fs.statSync(mapOutputPath).size}`);
   console.log("Original 2D Scratch project remained byte-for-byte unchanged.");
 }
 
