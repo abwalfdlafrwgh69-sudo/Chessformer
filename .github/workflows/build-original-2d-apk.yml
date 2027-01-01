@@ -31,9 +31,6 @@ jobs:
       - name: Install pinned Scratch packager
         run: npm install --no-audit --no-fund
 
-      - name: Inspect original Scratch level and menu structure
-        run: node scripts/inspect-project.cjs
-
       - name: Package original SB3 with native progress save/restore
         run: npm run package:android
 
@@ -46,6 +43,9 @@ jobs:
           grep -q 'saveGameState' "$HTML"
           grep -q 'مرحله تکمیل شده' "$HTML"
           grep -q 'لول دیدن شده' "$HTML"
+          grep -q 'CHESSFORMER_LEVEL_MAP_V1' "$HTML"
+          grep -q 'level-map.svg' "$HTML"
+          test -s android_2d/app/src/main/assets/level-map.svg
           sha256sum Chessformer.sb3
           wc -c "$HTML"
 
@@ -71,13 +71,15 @@ jobs:
           unzip -p "$APK" assets/index.html | grep -q 'CHESSFORMER_NATIVE_PROGRESS_V2'
           unzip -p "$APK" assets/index.html | grep -q 'loadGameState'
           unzip -p "$APK" assets/index.html | grep -q 'saveGameState'
+          unzip -p "$APK" assets/index.html | grep -q 'CHESSFORMER_LEVEL_MAP_V1'
+          unzip -p "$APK" assets/level-map.svg | grep -q '<svg'
           sha256sum "$APK"
           ls -lh "$APK"
 
       - name: Upload original 2D APK with progress fix
         uses: actions/upload-artifact@v4
         with:
-          name: Chessformer-Original-2D-Progress-Fix-V1.0.2
+          name: Chessformer-Original-2D-Interactive-Level-Map-V1.0.3
           path: android_2d/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
