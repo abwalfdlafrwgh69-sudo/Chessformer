@@ -130,7 +130,7 @@
         button.style.left = pos[0] + "%";
         button.style.top = pos[1] + "%";
         button.setAttribute("aria-label", unlocked ? "مرحله " + level : "مرحله " + level + " قفل است");
-        button.innerHTML = unlocked ? (String(level) + (done ? '<span class="done-star">★</span>' : "")) : '<span class="lock">♙</span>';
+        button.innerHTML = unlocked ? (String(level) + (done ? '<span class="done-star">★</span>' : "")) : '<span class="lock">🔒</span>';
         if (unlocked) {
           button.addEventListener("click", () => {
             if (!isUnlocked(level)) return;
@@ -178,7 +178,7 @@
         target &&
         target.isOriginal === false &&
         target.visible !== false &&
-        targetName(target) === "اعداد لول"
+        (targetName(target) === "اعداد لول" || targetName(target) === "منو 2")
       );
     }
 
