@@ -1,0 +1,76 @@
+name: Build APK from km1.zip
+
+on:
+  push:
+    branches: [build-km1-only]
+    paths:
+      - 'km1.zip'
+      - '.github/workflows/build-km1-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Extract only km1.zip
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s km1.zip
+          mkdir -p "$RUNNER_TEMP/km1-project"
+          unzip -q km1.zip -d "$RUNNER_TEMP/km1-project"
+          echo "Archive contents (first 200 entries):"
+          unzip -l km1.zip | head -n 205
+          echo "Gradle project markers:"
+          find "$RUNNER_TEMP/km1-project" -type f \\( -name gradlew -o -name settings.gradle -o -name settings.gradle.kts -o -name build.gradle -o -name build.gradle.kts \\) -print | head -n 100
+
+      - name: Locate and build Android Gradle project
+        shell: bash
+        run: |
+          set -euo pipefail
+          ROOT="$RUNNER_TEMP/km1-project"
+          WRAPPER="$(find "$ROOT" -type f -name gradlew -print -quit)"
+          if [ -n "$WRAPPER" ]; then
+            ROOT="$(dirname "$WRAPPER")"
+            chmod +x "$WRAPPER"
+            (cd "$ROOT" && ./gradlew --no-daemon --stacktrace assembleDebug)
+          else
+            SETTINGS="$(find "$ROOT" -type f \\( -name settings.gradle -o -name settings.gradle.kts \\) -print -quit)"
+            if [ -n "$SETTINGS" ]; then
+              ROOT="$(dirname "$SETTINGS")"
+            else
+              APP_GRADLE="$(find "$ROOT" -type f \\( -path '*/app/build.gradle' -o -path '*/app/build.gradle.kts' \\) -print -quit)"
+              if [ -n "$APP_GRADLE" ]; then
+                ROOT="$(dirname "$(dirname "$APP_GRADLE")")"
+              fi
+            fi
+            gradle --no-daemon --stacktrace -p "$ROOT" assembleDebug
+          fi
+          echo "APK files:"
+          find "$ROOT" -type f -path '*/build/outputs/apk/*/*.apk' -print
+          find "$ROOT" -type f -path '*/build/outputs/apk/*/*.apk' -size +0c -print -quit | grep -q .
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: km1-android-apk
+          path: ${{ runner.temp }}/km1-project/**/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+          retention-days: 30
