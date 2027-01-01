@@ -24,53 +24,61 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Extract only km1.zip
+      - name: Extract and inspect only km1.zip
         shell: bash
         run: |
           set -euo pipefail
           test -s km1.zip
           mkdir -p "$RUNNER_TEMP/km1-project"
           unzip -q km1.zip -d "$RUNNER_TEMP/km1-project"
-          echo "Archive contents (first 200 entries):"
+          echo "Archive contents:"
           unzip -l km1.zip | head -n 205
+          echo "Build package manifest:"
+          cat "$RUNNER_TEMP/km1-project/package.json"
           echo "Gradle project markers:"
-          find "$RUNNER_TEMP/km1-project" -type f \\( -name gradlew -o -name settings.gradle -o -name settings.gradle.kts -o -name build.gradle -o -name build.gradle.kts \\) -print | head -n 100
+          for marker in gradlew settings.gradle settings.gradle.kts build.gradle build.gradle.kts; do
+            find "$RUNNER_TEMP/km1-project" -type f -name "$marker" -print
+          done
 
-      - name: Locate and build Android Gradle project
+      - name: Generate the Android game HTML from the included Scratch source
+        working-directory: ${{ runner.temp }}/km1-project
         shell: bash
         run: |
           set -euo pipefail
-          ROOT="$RUNNER_TEMP/km1-project"
-          WRAPPER="$(find "$ROOT" -type f -name gradlew -print -quit)"
-          if [ -n "$WRAPPER" ]; then
-            ROOT="$(dirname "$WRAPPER")"
-            chmod +x "$WRAPPER"
-            (cd "$ROOT" && ./gradlew --no-daemon --stacktrace assembleDebug)
-          else
-            SETTINGS="$(find "$ROOT" -type f \\( -name settings.gradle -o -name settings.gradle.kts \\) -print -quit)"
-            if [ -n "$SETTINGS" ]; then
-              ROOT="$(dirname "$SETTINGS")"
-            else
-              APP_GRADLE="$(find "$ROOT" -type f \\( -path '*/app/build.gradle' -o -path '*/app/build.gradle.kts' \\) -print -quit)"
-              if [ -n "$APP_GRADLE" ]; then
-                ROOT="$(dirname "$(dirname "$APP_GRADLE")")"
-              fi
-            fi
-            gradle --no-daemon --stacktrace -p "$ROOT" assembleDebug
-          fi
-          echo "APK files:"
-          find "$ROOT" -type f -path '*/build/outputs/apk/*/*.apk' -print
-          find "$ROOT" -type f -path '*/build/outputs/apk/*/*.apk' -size +0c -print -quit | grep -q .
+          npm install --no-audit --no-fund
+          npm run clean:scratch
+          npm run package:android
+          test -s android_2d/app/src/main/assets/index.html
+          echo "Generated HTML size:"
+          wc -c android_2d/app/src/main/assets/index.html
+
+      - name: Build Android APK
+        working-directory: ${{ runner.temp }}/km1-project/android_2d
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle --no-daemon --stacktrace assembleDebug
+          APK="$(find app/build/outputs/apk -type f -name '*.apk' -print -quit)"
+          test -n "$APK"
+          test -s "$APK"
+          echo "Built APK:"
+          ls -lh "$APK"
+          sha256sum "$APK"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: km1-android-apk
-          path: ${{ runner.temp }}/km1-project/**/build/outputs/apk/**/*.apk
+          path: ${{ runner.temp }}/km1-project/android_2d/app/build/outputs/apk/**/*.apk
           if-no-files-found: error
           retention-days: 30
