@@ -49,6 +49,17 @@ jobs:
           sha256sum Chessformer.sb3
           wc -c "$HTML"
 
+      - name: Archive original Scratch source for inspection and reproducibility
+        run: mkdir -p build-source && cp Chessformer.sb3 build-source/Chessformer.sb3
+
+      - name: Upload original Scratch source archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: Chessformer-Original-SB3-Source
+          path: build-source/Chessformer.sb3
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
