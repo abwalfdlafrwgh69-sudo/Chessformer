@@ -1,0 +1,33 @@
+name: Inspect MK Build Scripts
+
+on:
+  push:
+    branches: [build-mk-only]
+    paths:
+      - '.github/workflows/inspect-mk-scripts.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read build instructions from MK.zip
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/mk-project"
+          unzip -q MK.zip -d "$RUNNER_TEMP/mk-project"
+          cd "$RUNNER_TEMP/mk-project"
+          echo '===== package.json ====='
+          cat package.json
+          echo '===== build-skins.py ====='
+          cat scripts/build-skins.py
+          echo '===== skins-runtime.js ====='
+          cat scripts/skins-runtime.js
+          echo '===== package script skin/map references ====='
+          grep -nEi 'skin|level-map|python|exec|spawn|assets' scripts/package-scratch-to-html.cjs || true
+          echo '===== all files under assets and scripts ====='
+          find assets scripts -maxdepth 3 -type f -printf '%p %s bytes\n' | sort
