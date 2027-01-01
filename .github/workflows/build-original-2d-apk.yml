@@ -31,6 +31,9 @@ jobs:
       - name: Install pinned Scratch packager
         run: npm install --no-audit --no-fund
 
+      - name: Inspect original Scratch level and menu structure
+        run: node scripts/inspect-project.cjs
+
       - name: Package original SB3 with native progress save/restore
         run: npm run package:android
 
